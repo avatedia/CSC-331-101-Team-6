@@ -58,6 +58,7 @@ class SettingsRepository {
         props.setProperty("QuestionLimit", "0"); 
         props.setProperty("TimeLimit", "0"); 
         props.setProperty("HighScore", "0");
+        props.setProperty("AnswerCount", "4");
         saveSettings();
     }
 
@@ -190,30 +191,36 @@ class Engine {
         return q;
     }
 
-    public AnswerGate[] generateGates(MathQuestion q) {
-        AnswerGate[] gates = new AnswerGate[4];
+    public AnswerGate[] generateGates(MathQuestion q, int answerCount) {
+        answerCount = Math.max(2, Math.min(4, answerCount));
+
+        AnswerGate[] gates = new AnswerGate[answerCount];
         ArrayList<Integer> answers = new ArrayList<>();
         answers.add(q.correctAnswer);
-        
-        while (answers.size() < 4) {
-            int offset = (rand.nextInt(11) - 5);
-            if (offset == 0) offset = 3;
+
+        while (answers.size() < answerCount) {
+            int offset = rand.nextInt(11) - 5;
+            if (offset == 0) continue;
+
             int wrong = q.correctAnswer + offset;
-            
+
             if (wrong >= 0 && !answers.contains(wrong)) {
                 answers.add(wrong);
             }
         }
+
         Collections.shuffle(answers);
-        
-        for (int i = 0; i < 4; i++) {
+
+        for (int i = 0; i < answerCount; i++) {
             gates[i] = new AnswerGate();
             gates[i].answer = answers.get(i);
             gates[i].isCorrect = (answers.get(i) == q.correctAnswer);
             gates[i].lane = i;
         }
+
         return gates;
     }
+
 }
 
 // ==========================================
@@ -235,10 +242,24 @@ class GameModel {
     public double gateX;
     
     public final int PLAYER_X = 50;
-    public final int[] LANE_Y = {150, 250, 350, 450};
+    
+    public final int PLAY_TOP = 100;
+    public final int PLAY_HEIGHT = 450;
+
+    public int getLaneY(int lane) {
+        int count = currentGates.length;
+        return PLAY_TOP + (int)((lane + 0.5) * PLAY_HEIGHT / count);
+    }
+
+    public int getBarrierY(int barrier) {
+        int count = currentGates.length;
+        return PLAY_TOP + (int)(barrier * PLAY_HEIGHT / (double)count);
+    }
+
 
     public int difficulty;
     public double gateSpeed;
+    public int answerCount;
     public int avatarId;
     public int qLimit;
     public int tLimit;
@@ -255,6 +276,7 @@ class GameModel {
         avatarId = repo.getInt("AvatarID", 1);
         qLimit = repo.getInt("QuestionLimit", 0);
         tLimit = repo.getInt("TimeLimit", 0);
+        answerCount = Math.max(2, Math.min(4, repo.getInt("AnswerCount", 4)));
     }
 
     public void saveSettingsToRepo() {
@@ -263,6 +285,7 @@ class GameModel {
         repo.setProperty("AvatarID", String.valueOf(avatarId));
         repo.setProperty("QuestionLimit", String.valueOf(qLimit));
         repo.setProperty("TimeLimit", String.valueOf(tLimit));
+        repo.setProperty("AnswerCount", String.valueOf(answerCount));
         repo.saveSettings();
     }
 
@@ -275,15 +298,22 @@ class GameModel {
         
         player = new PlayerEntity(avatarId);
         prepareNextQuestion();
+        player.lane = 0;
+        player.visualY = getLaneY(0);
+        player.startY = player.visualY;
+        player.targetY = player.visualY;
+        player.transitionProgress = 1.0;
         state = GameState.PLAYING;
     }
 
+    
     public void prepareNextQuestion() {
         session.questionsAsked++;
         currentQuestion = engine.generateQuestion(difficulty);
-        currentGates = engine.generateGates(currentQuestion);
+        currentGates = engine.generateGates(currentQuestion, answerCount);
         gateX = 800;
     }
+
 
     public void evaluatePassage() {
         AnswerGate chosen = currentGates[player.lane];
@@ -357,7 +387,7 @@ class GameController extends KeyAdapter {
         } 
         else if (model.state == GameState.SETTINGS) {
             if (key == KeyEvent.VK_UP) model.menuSelection = Math.max(0, model.menuSelection - 1);
-            if (key == KeyEvent.VK_DOWN) model.menuSelection = Math.min(5, model.menuSelection + 1);
+            if (key == KeyEvent.VK_DOWN) model.menuSelection = Math.min(6, model.menuSelection + 1);
             
             if (key == KeyEvent.VK_LEFT || key == KeyEvent.VK_RIGHT) {
                 int mod = (key == KeyEvent.VK_RIGHT) ? 1 : -1;
@@ -366,9 +396,10 @@ class GameController extends KeyAdapter {
                 if (model.menuSelection == 2) model.avatarId = Math.max(1, Math.min(10, model.avatarId + mod));
                 if (model.menuSelection == 3) model.qLimit = Math.max(0, model.qLimit + (mod * 5));
                 if (model.menuSelection == 4) model.tLimit = Math.max(0, model.tLimit + (mod * 30));
+                if (model.menuSelection == 5) model.answerCount = Math.max(2, Math.min(4, model.answerCount + mod));
             }
             
-            if (key == KeyEvent.VK_ENTER && model.menuSelection == 5) {
+            if (key == KeyEvent.VK_ENTER && model.menuSelection == 6) {
                 model.saveSettingsToRepo();
                 model.state = GameState.START_MENU;
                 model.menuSelection = 1;
@@ -376,23 +407,27 @@ class GameController extends KeyAdapter {
         } 
         else if (model.state == GameState.PLAYING) {
             if (key == KeyEvent.VK_UP && model.player.lane > 0) {
-                model.player.startY = model.player.visualY;
                 model.player.lane--;
-                model.player.targetY = model.LANE_Y[model.player.lane];
+                model.player.startY = model.player.visualY;
+                model.player.targetY = model.getLaneY(model.player.lane);
                 model.player.transitionProgress = 0.0;
                 model.player.animationDirection = -1;
                 model.player.animationFrame = 0;
                 model.player.animationTick = 0;
             }
 
-            if (key == KeyEvent.VK_DOWN && model.player.lane < 3) {
-                model.player.startY = model.player.visualY;
+            if (key == KeyEvent.VK_DOWN && model.player.lane < model.currentGates.length - 1) {
                 model.player.lane++;
-                model.player.targetY = model.LANE_Y[model.player.lane];
+                model.player.startY = model.player.visualY;
+                model.player.targetY = model.getLaneY(model.player.lane);
                 model.player.transitionProgress = 0.0;
                 model.player.animationDirection = 1;
                 model.player.animationFrame = 0;
                 model.player.animationTick = 0;
+            }
+
+            if (key == KeyEvent.VK_RIGHT) {
+                model.gateX = model.PLAYER_X + 256;
             }
 
             if (key == KeyEvent.VK_ESCAPE) {
@@ -448,6 +483,12 @@ class GameController extends KeyAdapter {
 
             double t = model.player.transitionProgress;
             double easedT = t * t * (3.0 - 2.0 * t);
+
+            double tilt = Math.sin(t * Math.PI) * 0.14;
+
+            if (model.player.animationDirection == 1) {
+                tilt = -tilt;
+            }
 
             model.player.visualY = model.player.startY +
                 (model.player.targetY - model.player.startY) * easedT;
@@ -555,7 +596,7 @@ class GameView extends JPanel {
         g2d.drawLine(100, 100, 700, 100);
 
         g2d.setFont(new Font("Arial", Font.BOLD, 22));
-        String[] labels = {"Difficulty (Op/Grade):", "Gate Speed:", "Player Avatar:", "Question Limit:", "Time Limit (Sec):", "Save & Return"};
+        String[] labels = {"Difficulty (Op/Grade):", "Gate Speed:", "Player Avatar:", "Question Limit:", "Time Limit (Sec):", "Gate Count:", "Save & Return"};
         
         String difficultyName = "Level " + model.difficulty;
         switch(model.difficulty) {
@@ -572,13 +613,14 @@ class GameView extends JPanel {
             "<  Plane " + model.avatarId + "  >",
             "<  " + (model.qLimit == 0 ? "Infinite" : model.qLimit) + "  >",
             "<  " + (model.tLimit == 0 ? "Infinite" : model.tLimit) + "  >",
+            "<  " + model.answerCount + "  >",
             ""
         };
 
         for (int i = 0; i < labels.length; i++) {
             g2d.setColor(model.menuSelection == i ? new Color(40, 120, 255) : Color.DARK_GRAY);
-            g2d.drawString(labels[i], 150, 160 + (i * 60));
-            g2d.drawString(values[i], 430, 160 + (i * 60));
+            g2d.drawString(labels[i], 150, 150 + (i * 50));
+            g2d.drawString(values[i], 430, 150 + (i * 50));
         }
         
         Image sprite = planeAvatars[model.avatarId - 1][0];
@@ -618,6 +660,10 @@ class GameView extends JPanel {
 
         int px = model.PLAYER_X;
         int py = (int) model.player.visualY;
+
+        if (model.player.animationDirection == 0) {
+            py += (int)(Math.sin(System.currentTimeMillis() * 0.003) * 4);
+        }
         
         int avatarIndex = model.player.avatarId - 1;
         int frame = model.player.animationFrame;
@@ -637,30 +683,56 @@ class GameView extends JPanel {
             int drawWidth = (int)(width * scale);
             int drawHeight = (int)(height * scale);
 
-            g2d.drawImage(sprite, px, py - drawHeight / 2, drawWidth, drawHeight, this);
+            double t = model.player.transitionProgress;
+            double tilt = Math.sin(t * Math.PI) * 0.14;
+
+            if (model.player.animationDirection == 1) {
+                tilt = -tilt;
+            }
+
+            Graphics2D planeGraphics = (Graphics2D) g2d.create();
+
+            planeGraphics.rotate(tilt, px + drawWidth / 2.0, py);
+
+            planeGraphics.drawImage(sprite, px, py - drawHeight / 2, drawWidth, drawHeight, this);
+
+            planeGraphics.dispose();
         } else {
             g2d.setColor(Color.BLUE);
             g2d.fillRect(px, py - 20, 40, 40);
         }
 
-        for (AnswerGate gate : model.currentGates) {
-            int gy = model.LANE_Y[gate.lane];
-            g2d.setColor(new Color(255, 255, 255, 200));
-            g2d.fillRect((int)model.gateX, gy - 25, 120, 60);
-            g2d.setColor(Color.BLACK);
-            g2d.drawRect((int)model.gateX, gy - 25, 120, 60);
-            
-            g2d.fillPolygon(
-                new int[]{(int)model.gateX - 10, (int)model.gateX - 30, (int)model.gateX - 10}, 
-                new int[]{gy - 15, gy + 5, gy + 25}, 
-                3
-            );
-            g2d.fillRect((int)model.gateX - 20, gy, 10, 10);
+        
+        int gateWidth = 120;
+        int barrierHeight = 10;
+        int gateX = (int)model.gateX;
 
-            g2d.setFont(new Font("Arial", Font.BOLD, 26));
-            String ans = String.valueOf(gate.answer);
-            g2d.drawString(ans, (int)model.gateX + (60 - g2d.getFontMetrics().stringWidth(ans) / 2), gy + 15);
+        //Draws the barriers separating the answer passages
+        for (int i = 0; i <= model.currentGates.length; i++) {
+            int barrierY = model.getBarrierY(i);
+
+            g2d.setColor(Color.DARK_GRAY);
+            g2d.fillRect(gateX, barrierY - barrierHeight / 2, gateWidth, barrierHeight);
+
+            g2d.setColor(Color.LIGHT_GRAY);
+            g2d.drawRect(gateX, barrierY - barrierHeight / 2, gateWidth, barrierHeight);
         }
+
+        //Draws the answers between the barriers
+        g2d.setFont(new Font("Arial", Font.BOLD, 26));
+        FontMetrics metrics = g2d.getFontMetrics();
+
+        for (AnswerGate gate : model.currentGates) {
+            int gy = model.getLaneY(gate.lane);
+            String answer = String.valueOf(gate.answer);
+
+            int textX = gateX + (gateWidth - metrics.stringWidth(answer)) / 2;
+            int textY = gy + (metrics.getAscent() - metrics.getDescent()) / 2;
+
+            g2d.setColor(Color.BLACK);
+            g2d.drawString(answer, textX, textY);
+        }
+
     }
 
     private void drawExitPrompt(Graphics2D g2d) {
