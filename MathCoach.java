@@ -93,6 +93,10 @@ class PlayerEntity {
     public int lane = 0;
     public int avatarId;
     public double visualY;
+    public double visualX = 50;
+    public boolean movingLeft = false;
+    public boolean movingRight = false;
+    public double horizontalTilt = 0.0;
     public int animationDirection = 0;
     public int animationFrame = 0;
     public int animationTick = 0;
@@ -426,8 +430,12 @@ class GameController extends KeyAdapter {
                 model.player.animationTick = 0;
             }
 
+            if (key == KeyEvent.VK_LEFT) {
+                model.player.movingLeft = true;
+            }
+
             if (key == KeyEvent.VK_RIGHT) {
-                model.gateX = model.PLAYER_X + 256;
+                model.player.movingRight = true;
             }
 
             if (key == KeyEvent.VK_ESCAPE) {
@@ -447,6 +455,19 @@ class GameController extends KeyAdapter {
                     model.state = GameState.PLAYING; 
                 }
             }
+        }
+    }
+
+    @Override
+    public void keyReleased(KeyEvent e) {
+        if (model.player == null) return;
+
+        if (e.getKeyCode() == KeyEvent.VK_LEFT) {
+            model.player.movingLeft = false;
+        }
+
+        if (e.getKeyCode() == KeyEvent.VK_RIGHT) {
+            model.player.movingRight = false;
         }
     }
 
@@ -470,6 +491,34 @@ class GameController extends KeyAdapter {
 
     private void updateGame() {
         if (model.state != GameState.PLAYING) return;
+
+        //Moves the player horizontally while the arrow keys are held
+        double horizontalSpeed = 5.0;
+
+        if (model.player.movingLeft) {
+            model.player.visualX -= horizontalSpeed;
+        }
+
+        if (model.player.movingRight) {
+            model.player.visualX += horizontalSpeed;
+        }
+
+        //Determines the target tilt based on horizontal movement
+        double targetTilt = 0.0;
+
+        if (model.player.movingLeft) {
+            targetTilt -= 0.30;
+        }
+
+        if (model.player.movingRight) {
+            targetTilt += 0.20;
+        }
+
+        //Smoothly transitions between tilt angles
+        model.player.horizontalTilt += (targetTilt - model.player.horizontalTilt) * 0.12;
+
+        //Prevents the player from leaving the screen
+        model.player.visualX = Math.max(0, Math.min(544, model.player.visualX));
 
         model.player.animationTick++;
 
@@ -509,7 +558,7 @@ class GameController extends KeyAdapter {
         }
 
         model.gateX -= model.gateSpeed;
-        if (model.gateX <= model.PLAYER_X + 256 && model.gateX + 144 >= model.PLAYER_X) {
+        if (model.gateX <= model.player.visualX + 256 && model.gateX + 120 >= model.player.visualX) {
             model.evaluatePassage();
         }
         
@@ -658,7 +707,7 @@ class GameView extends JPanel {
         g2d.setStroke(new BasicStroke(2));
         g2d.drawLine(0, 100, 800, 100); 
 
-        int px = model.PLAYER_X;
+        int px = (int)model.player.visualX;
         int py = (int) model.player.visualY;
 
         if (model.player.animationDirection == 0) {
@@ -692,7 +741,7 @@ class GameView extends JPanel {
 
             Graphics2D planeGraphics = (Graphics2D) g2d.create();
 
-            planeGraphics.rotate(tilt, px + drawWidth / 2.0, py);
+            planeGraphics.rotate(tilt + model.player.horizontalTilt, px + drawWidth / 2.0, py);
 
             planeGraphics.drawImage(sprite, px, py - drawHeight / 2, drawWidth, drawHeight, this);
 
