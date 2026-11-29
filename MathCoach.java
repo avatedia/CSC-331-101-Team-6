@@ -59,6 +59,8 @@ class SettingsRepository {
         props.setProperty("TimeLimit", "0"); 
         props.setProperty("HighScore", "0");
         props.setProperty("AnswerCount", "4");
+        props.setProperty("MusicTrack", "1");
+        props.setProperty("MusicVolume", "100");
         saveSettings();
     }
 
@@ -267,6 +269,8 @@ class GameModel {
     public int avatarId;
     public int qLimit;
     public int tLimit;
+    public int musicTrack;
+    public int musicVolume;
 
     public GameModel(SettingsRepository repo) {
         this.repo = repo;
@@ -281,6 +285,8 @@ class GameModel {
         qLimit = repo.getInt("QuestionLimit", 0);
         tLimit = repo.getInt("TimeLimit", 0);
         answerCount = Math.max(2, Math.min(4, repo.getInt("AnswerCount", 4)));
+        musicTrack = Math.max(1, Math.min(8, repo.getInt("MusicTrack", 1)));
+        musicVolume = Math.max(0, Math.min(100, repo.getInt("MusicVolume", 100)));
     }
 
     public void saveSettingsToRepo() {
@@ -290,6 +296,8 @@ class GameModel {
         repo.setProperty("QuestionLimit", String.valueOf(qLimit));
         repo.setProperty("TimeLimit", String.valueOf(tLimit));
         repo.setProperty("AnswerCount", String.valueOf(answerCount));
+        repo.setProperty("MusicTrack", String.valueOf(musicTrack));
+        repo.setProperty("MusicVolume", String.valueOf(musicVolume));
         repo.saveSettings();
     }
 
@@ -354,20 +362,49 @@ class GameController extends KeyAdapter {
 
     public GameController(GameModel model) {
         this.model = model;
-        loadAudio();
     }
-    
-    private void loadAudio() {
-        try {
-            File audioFile = new File("Learning Song 1.wav");
-            if (audioFile.exists()) {
-                AudioInputStream audioStream = AudioSystem.getAudioInputStream(audioFile);
-                bgMusic = AudioSystem.getClip();
-                bgMusic.open(audioStream);
-            }
+
+    //Stops and releases the currently loaded music track
+    private synchronized void stopMusic() {
+        if (bgMusic != null) {
+            bgMusic.stop();
+            bgMusic.close();
+            bgMusic = null;
+        }
+    }
+
+    //Loads the selected track and repeats it continuously
+    private synchronized void playMusic() {
+        stopMusic();
+        if (model.musicVolume == 0) return;
+
+        File audioFile = new File("music/Learning Song " + model.musicTrack + ".wav");
+        try (AudioInputStream audioStream = AudioSystem.getAudioInputStream(audioFile)) {
+            bgMusic = AudioSystem.getClip();
+            bgMusic.open(audioStream);
+            applyMusicVolume();
+            bgMusic.loop(Clip.LOOP_CONTINUOUSLY);
         } catch (Exception e) {
+            stopMusic();
             System.out.println("Error loading audio: " + e.getMessage());
         }
+    }
+
+    //Converts the volume percentage to the gain control's decibel scale
+    private synchronized void applyMusicVolume() {
+        if (bgMusic == null) return;
+        if (bgMusic.isControlSupported(FloatControl.Type.MASTER_GAIN)) {
+            FloatControl gain = (FloatControl) bgMusic.getControl(FloatControl.Type.MASTER_GAIN);
+            float decibels = (float)(20.0 * Math.log10(Math.max(1, model.musicVolume) / 100.0));
+            gain.setValue(Math.max(gain.getMinimum(), Math.min(gain.getMaximum(), decibels)));
+        }
+    }
+
+    //Updates the preview without restarting the track when possible
+    private synchronized void previewVolume() {
+        if (model.musicVolume == 0) stopMusic();
+        else if (bgMusic == null) playMusic();
+        else applyMusicVolume();
     }
 
     @Override
@@ -379,10 +416,7 @@ class GameController extends KeyAdapter {
             if (key == KeyEvent.VK_DOWN) model.menuSelection = Math.min(2, model.menuSelection + 1);
             if (key == KeyEvent.VK_ENTER) {
                 if (model.menuSelection == 0) {
-                    if (bgMusic != null) {
-                        bgMusic.setFramePosition(0);
-                        bgMusic.loop(Clip.LOOP_CONTINUOUSLY);
-                    }
+                    playMusic();
                     model.startSession();
                 }
                 else if (model.menuSelection == 1) { model.state = GameState.SETTINGS; model.menuSelection = 0; }
@@ -391,7 +425,7 @@ class GameController extends KeyAdapter {
         } 
         else if (model.state == GameState.SETTINGS) {
             if (key == KeyEvent.VK_UP) model.menuSelection = Math.max(0, model.menuSelection - 1);
-            if (key == KeyEvent.VK_DOWN) model.menuSelection = Math.min(6, model.menuSelection + 1);
+            if (key == KeyEvent.VK_DOWN) model.menuSelection = Math.min(8, model.menuSelection + 1);
             
             if (key == KeyEvent.VK_LEFT || key == KeyEvent.VK_RIGHT) {
                 int mod = (key == KeyEvent.VK_RIGHT) ? 1 : -1;
@@ -401,9 +435,19 @@ class GameController extends KeyAdapter {
                 if (model.menuSelection == 3) model.qLimit = Math.max(0, model.qLimit + (mod * 5));
                 if (model.menuSelection == 4) model.tLimit = Math.max(0, model.tLimit + (mod * 30));
                 if (model.menuSelection == 5) model.answerCount = Math.max(2, Math.min(4, model.answerCount + mod));
+                if (model.menuSelection == 6) {
+                    int previousTrack = model.musicTrack;
+                    model.musicTrack = Math.max(1, Math.min(8, model.musicTrack + mod));
+                    if (previousTrack != model.musicTrack || bgMusic == null) playMusic();
+                }
+                if (model.menuSelection == 7) {
+                    model.musicVolume = Math.max(0, Math.min(100, model.musicVolume + mod * 10));
+                    previewVolume();
+                }
             }
             
-            if (key == KeyEvent.VK_ENTER && model.menuSelection == 6) {
+            if (key == KeyEvent.VK_ENTER && model.menuSelection == 8) {
+                stopMusic();
                 model.saveSettingsToRepo();
                 model.state = GameState.START_MENU;
                 model.menuSelection = 1;
@@ -449,7 +493,7 @@ class GameController extends KeyAdapter {
             }
             if (key == KeyEvent.VK_ENTER) {
                 if (model.menuSelection == 0) {
-                    if (bgMusic != null) bgMusic.stop();
+                    stopMusic();
                     model.endSession();
                 } else {
                     model.state = GameState.PLAYING; 
@@ -518,7 +562,7 @@ class GameController extends KeyAdapter {
         model.player.horizontalTilt += (targetTilt - model.player.horizontalTilt) * 0.12;
 
         //Prevents the player from leaving the screen
-        model.player.visualX = Math.max(0, Math.min(544, model.player.visualX));
+        model.player.visualX = Math.max(0, Math.min(300, model.player.visualX));
 
         model.player.animationTick++;
 
@@ -551,15 +595,22 @@ class GameController extends KeyAdapter {
         if (model.session.timeLimitSeconds > 0) {
             long elapsedSecs = (System.currentTimeMillis() - model.session.startTime) / 1000;
             if (elapsedSecs >= model.session.timeLimitSeconds) {
-                if (bgMusic != null) bgMusic.stop();
+                stopMusic();
                 model.endSession();
                 return;
             }
         }
 
-        model.gateX -= model.gateSpeed;
+        //Increases gate speed based on the player's horizontal position
+        double speedMultiplier = 2.0 + (model.player.visualX / 300.0);
+        model.gateX -= model.gateSpeed * speedMultiplier;
+
         if (model.gateX <= model.player.visualX + 256 && model.gateX + 120 >= model.player.visualX) {
             model.evaluatePassage();
+            if (model.state != GameState.PLAYING) {
+                stopMusic();
+                return;
+            }
         }
         
         if (model.gateX < -150) {
@@ -645,7 +696,7 @@ class GameView extends JPanel {
         g2d.drawLine(100, 100, 700, 100);
 
         g2d.setFont(new Font("Arial", Font.BOLD, 22));
-        String[] labels = {"Difficulty (Op/Grade):", "Gate Speed:", "Player Avatar:", "Question Limit:", "Time Limit (Sec):", "Gate Count:", "Save & Return"};
+        String[] labels = {"Difficulty (Op/Grade):", "Gate Speed:", "Player Avatar:", "Question Limit:", "Time Limit (Sec):", "Gate Count:", "Music Track:", "Music Volume:", "Save & Return"};
         
         String difficultyName = "Level " + model.difficulty;
         switch(model.difficulty) {
@@ -663,13 +714,15 @@ class GameView extends JPanel {
             "<  " + (model.qLimit == 0 ? "Infinite" : model.qLimit) + "  >",
             "<  " + (model.tLimit == 0 ? "Infinite" : model.tLimit) + "  >",
             "<  " + model.answerCount + "  >",
+            "<  Learning Song " + model.musicTrack + "  >",
+            "<  " + model.musicVolume + "%  >",
             ""
         };
 
         for (int i = 0; i < labels.length; i++) {
             g2d.setColor(model.menuSelection == i ? new Color(40, 120, 255) : Color.DARK_GRAY);
-            g2d.drawString(labels[i], 150, 150 + (i * 50));
-            g2d.drawString(values[i], 430, 150 + (i * 50));
+            g2d.drawString(labels[i], 100, 140 + (i * 42));
+            g2d.drawString(values[i], 390, 140 + (i * 42));
         }
         
         Image sprite = planeAvatars[model.avatarId - 1][0];
@@ -683,7 +736,7 @@ class GameView extends JPanel {
             int drawWidth = (int)(width * scale);
             int drawHeight = (int)(height * scale);
 
-            g2d.drawImage(sprite, 650, 250, drawWidth, drawHeight, this);
+            g2d.drawImage(sprite, 670, 195, drawWidth, drawHeight, this);
         }
         
         g2d.setColor(Color.GRAY);
