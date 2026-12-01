@@ -5,6 +5,9 @@ import java.io.*;
 import java.util.*;
 import javax.sound.sampled.*;
 import java.text.SimpleDateFormat;
+import java.util.List;
+
+import javax.swing.Timer;
 
 // ==========================================
 // TOP-LEVEL MAIN CLASS
@@ -23,12 +26,109 @@ public class MathCoach extends JFrame {
         add(view);
         pack();
         setLocationRelativeTo(null);
+        // Konami code
+        installKonamiCode(this, "sprites/William Dafoe funny img.jpg", 4000);
+
         
         controller.startGameLoop(view);
     }
 
     public static void main(String[] args) {
         SwingUtilities.invokeLater(() -> new MathCoach().setVisible(true));
+    }
+    private void installKonamiCode(JFrame parentFrame, String imagePath, int durationMs) {
+        final int[] konamiCode = {
+            KeyEvent.VK_UP, KeyEvent.VK_UP,
+            KeyEvent.VK_DOWN, KeyEvent.VK_DOWN,
+            KeyEvent.VK_LEFT, KeyEvent.VK_RIGHT,
+            KeyEvent.VK_LEFT, KeyEvent.VK_RIGHT,
+            KeyEvent.VK_B, KeyEvent.VK_A
+        };
+        final List<Integer> history = new ArrayList<>();
+
+        KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(new KeyEventDispatcher() {
+            private JDialog activePopup = null;
+            private Timer hideTimer = null;
+
+            @Override
+            public boolean dispatchKeyEvent(KeyEvent e) {
+                if (e.getID() != KeyEvent.KEY_PRESSED) {
+                    return false;
+                }
+
+                if (activePopup != null && activePopup.isVisible() && e.getKeyCode() == KeyEvent.VK_ESCAPE) {
+                    closePopup();
+                    return true;
+                }
+
+                history.add(e.getKeyCode());
+                if (history.size() > konamiCode.length) {
+                    history.remove(0);
+                }
+
+                if (history.size() == konamiCode.length) {
+                    boolean matched = true;
+                    for (int i = 0; i < konamiCode.length; i++) {
+                        if (history.get(i) != konamiCode[i]) {
+                            matched = false;
+                            break;
+                        }
+                    }
+
+                    if (matched) {
+                        history.clear();
+                        showSecretImagePopup(parentFrame, imagePath, durationMs);
+                    }
+                }
+
+                return false;
+            }
+
+            private void showSecretImagePopup(JFrame owner, String path, int duration) {
+                ImageIcon rawIcon = new ImageIcon(path);
+                if (rawIcon.getIconWidth() <= 0 || rawIcon.getIconHeight() <= 0) {
+                    return;
+                }
+                Dimension screenSize = Toolkit.getDefaultToolkit().getScreenSize();
+                int w = (int) (screenSize.width * 0.44);  // Adjust width  here
+                int h = (int) (screenSize.height * 0.55); // Adjust height  here
+                Image scaledImg = rawIcon.getImage().getScaledInstance(w, h, Image.SCALE_SMOOTH);
+
+                if (activePopup == null) {
+                    activePopup = new JDialog(owner, false);
+                    activePopup.setUndecorated(true);
+                    activePopup.setBackground(new Color(0, 0, 0, 0));
+                    JLabel label = new JLabel(new ImageIcon(scaledImg), SwingConstants.CENTER);
+                    label.setOpaque(false);
+                    activePopup.add(label);
+                } else {
+                    activePopup.getContentPane().removeAll();
+                    JLabel label = new JLabel(new ImageIcon(scaledImg), SwingConstants.CENTER);
+                    label.setOpaque(false);
+                    activePopup.add(label);
+                }
+
+                activePopup.pack();
+                activePopup.setLocationRelativeTo(owner);
+                activePopup.setVisible(true);
+
+                if (hideTimer != null && hideTimer.isRunning()) {
+                    hideTimer.stop();
+                }
+                hideTimer = new Timer(duration, evt -> closePopup());
+                hideTimer.setRepeats(false);
+                hideTimer.start();
+            }
+
+            private void closePopup() {
+                if (hideTimer != null) {
+                    hideTimer.stop();
+                }
+                if (activePopup != null) {
+                    activePopup.setVisible(false);
+                }
+            }
+        });
     }
 }
 
